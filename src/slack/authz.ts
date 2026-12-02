@@ -25,6 +25,19 @@ export async function resolveUserGroupMemberIds(
   client: WebClient,
   groupId: string
 ): Promise<Set<string>> {
+  return (await readUserGroupMemberIds(client, groupId)) ?? new Set();
+}
+
+/**
+ * Same cached read as `resolveUserGroupMemberIds`, but a failure is `undefined`
+ * rather than an empty set, so a caller that has to tell "couldn't read the
+ * group" from "the group is empty" can. Authz doesn't — an unreadable group
+ * is just "no members" to it — which is why that stays the default above.
+ */
+export async function readUserGroupMemberIds(
+  client: WebClient,
+  groupId: string
+): Promise<Set<string> | undefined> {
   const cached = groupCache.get(groupId);
   if (cached && Date.now() - cached.at < TTL_MS) return cached.memberIds;
   try {
@@ -39,7 +52,7 @@ export async function resolveUserGroupMemberIds(
       groupId,
       error: String(error),
     });
-    return new Set();
+    return undefined;
   }
 }
 

@@ -6,6 +6,9 @@
  */
 export type Resolution =
   | { status: "ok"; name: string }
+  // A usergroup that still exists but has been deactivated in Slack. The name
+  // is kept: it's what tells a coach which group the stored id points at.
+  | { status: "disabled"; name: string }
   | { status: "not_found" }
   | { status: "no_access" }
   | { status: "unknown" };
@@ -29,6 +32,8 @@ export function formatResolvedValue(
   switch (resolution.status) {
     case "ok":
       return `${rawId} (${SIGIL[kind]}${resolution.name})`;
+    case "disabled":
+      return `${rawId} (${SIGIL[kind]}${resolution.name}) ⚠️ deactivated`;
     case "not_found":
       // Slack returns the same `channel_not_found` code whether a channel
       // was deleted or is private and the bot was never invited — worded to

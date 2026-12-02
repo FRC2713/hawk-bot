@@ -4,11 +4,16 @@ import {
   DEFAULT_NO_RESPONSE_ALERT_THRESHOLD,
   DEFAULT_NO_RESPONSE_ALERT_TIMING,
   formatNoResponseAlertDetail,
+  classifyUserGroup,
   formatNoResponseAlertSummary,
+  formatTeamRoleGroupWarning,
   isNoResponseStreak,
+  planTeamRoleEvaluation,
   resolveNoResponseAlertRoles,
   resolveNoResponseAlertThreshold,
   type RecentMeetingOutcome,
+  type TeamRoleGroupReport,
+  type TeamRoleGroupStatus,
 } from "../src/domain/noResponseAlert.js";
 
 process.env.TZ = "UTC";
@@ -267,4 +272,151 @@ test("a lone flagged person always gets their own block, never the bulleted-list
   });
   assert.match(text, /\*Jordan Smith\*/);
   assert.doesNotMatch(text, /• Jordan Smith/);
+});
+
+const found = (deactivated = false) =>
+  ({ kind: "found", handle: "students", deactivated }) as const;
+
+test("a live group with members is ok", () => {
+  assert.equal(
+    classifyUserGroup({ listing: found(), memberIds: new Set(["U1"]) }),
+    "ok"
+  );
+});
+
+test("a deactivated group is disabled even if it still lists members", () => {
+  assert.equal(
+    classifyUserGroup({ listing: found(true), memberIds: new Set(["U1"]) }),
+    "disabled"
+  );
+});
+
+test("a group missing from the workspace list is not_found", () => {
+  assert.equal(
+    classifyUserGroup({
+      listing: { kind: "not_found" },
+      memberIds: undefined,
+    }),
+    "not_found"
+  );
+});
+
+test("a live group whose members couldn't be read is unreadable, not empty", () => {
+  assert.equal(
+    classifyUserGroup({ listing: found(), memberIds: undefined }),
+    "unreadable"
+  );
+});
+
+test("a live group with zero members is empty", () => {
+  assert.equal(
+    classifyUserGroup({ listing: found(), memberIds: new Set() }),
+    "empty"
+  );
+});
+
+test("when the group list itself can't be fetched, membership decides", () => {
+  const unknown = { kind: "unknown" } as const;
+  assert.equal(
+    classifyUserGroup({ listing: unknown, memberIds: new Set(["U1"]) }),
+    "ok"
+  );
+  assert.equal(
+    classifyUserGroup({ listing: unknown, memberIds: undefined }),
+    "unreadable"
+  );
+});
+
+function report(
+  role: "student" | "mentor",
+  status: TeamRoleGroupStatus,
+  handle: string | undefined = role === "student" ? "students" : "mentors"
+): TeamRoleGroupReport {
+  return {
+    role,
+    settingKey: role === "student" ? "student_usergroup" : "mentor_usergroup",
+    groupId: role === "student" ? "S_STUDENTS" : "S_MENTORS",
+    handle,
+    status,
+  };
+}
+
+test("a healthy pair evaluates both roles and warns about nothing", () => {
+  const plan = planTeamRoleEvaluation([
+    report("student", "ok"),
+    report("mentor", "ok"),
+  ]);
+  assert.deepEqual(plan.evaluated, ["student", "mentor"]);
+  assert.deepEqual(plan.skipped, []);
+});
+
+test("only the unusable role is skipped", () => {
+  const plan = planTeamRoleEvaluation([
+    report("student", "disabled"),
+    report("mentor", "ok"),
+  ]);
+  assert.deepEqual(plan.evaluated, ["mentor"]);
+  assert.deepEqual(
+    plan.skipped.map((g) => g.role),
+    ["student"]
+  );
+});
+
+test("both roles unusable evaluates nothing", () => {
+  const plan = planTeamRoleEvaluation([
+    report("student", "not_found"),
+    report("mentor", "empty"),
+  ]);
+  assert.deepEqual(plan.evaluated, []);
+  assert.equal(plan.skipped.length, 2);
+});
+
+test("the admin warning names the setting key, the group, the problem and the fix", () => {
+  const text = formatTeamRoleGroupWarning([
+    report("student", "disabled", "old-test-group"),
+  ]);
+  assert.match(text, /`student_usergroup` \(@old-test-group\)/);
+  assert.match(text, /deactivated/);
+  assert.match(text, /`\/hawkbot config set student_usergroup <handle>`/);
+});
+
+test("the admin warning falls back to the group id when the handle is unknown", () => {
+  const text = formatTeamRoleGroupWarning([
+    { ...report("mentor", "not_found"), handle: undefined },
+  ]);
+  assert.match(text, /`mentor_usergroup` \(S_MENTORS\)/);
+  assert.match(text, /can't be found/);
+});
+
+test("one admin warning covers both roles", () => {
+  const text = formatTeamRoleGroupWarning([
+    report("student", "empty"),
+    report("mentor", "unreadable"),
+  ]);
+  assert.match(text, /student_usergroup/);
+  assert.match(text, /mentor_usergroup/);
+  assert.match(text, /has no members/);
+  assert.match(text, /couldn't be read/);
+});
+
+test("the summary says which list was skipped, without setting keys or handles", () => {
+  const text = formatNoResponseAlertSummary({
+    threshold: 3,
+    skippedRoles: ["student"],
+  });
+  assert.match(text, /Missed 3 meetings/);
+  assert.match(text, /Students list skipped/);
+  assert.match(text, /Admins have been notified/);
+  assert.doesNotMatch(text, /usergroup/);
+});
+
+test("the summary is unchanged when nothing was skipped", () => {
+  assert.equal(
+    formatNoResponseAlertSummary({ threshold: 3, skippedRoles: [] }),
+    formatNoResponseAlertSummary({ threshold: 3 })
+  );
+  assert.equal(
+    formatNoResponseAlertSummary({ threshold: 3 }),
+    "*Report: Missed 3 meetings with no response*"
+  );
 });

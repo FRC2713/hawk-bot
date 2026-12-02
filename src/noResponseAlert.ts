@@ -4,7 +4,9 @@ import {
   DEFAULT_NO_RESPONSE_ALERT_TIMING,
   formatNoResponseAlertDetail,
   formatNoResponseAlertSummary,
+  formatTeamRoleGroupWarning,
   isNoResponseStreak,
+  planTeamRoleEvaluation,
   resolveNoResponseAlertRoles,
   resolveNoResponseAlertThreshold,
   type FlaggedPerson,
@@ -22,9 +24,10 @@ import {
   insertNoResponseAlert,
 } from "./db/repo.js";
 import { log } from "./logger.js";
-import { listHawkBotAdmins, resolveUserGroupMemberIds } from "./slack/authz.js";
+import { listHawkBotAdmins } from "./slack/authz.js";
 import { openDirectMessage } from "./slack/dm.js";
 import { fetchChannelRoster } from "./slack/roster.js";
+import { describeTeamRoleGroup } from "./slack/userGroupHealth.js";
 
 /**
  * DMs every HawkBot Admin that the No Response Alert Report's channel is
@@ -45,11 +48,19 @@ async function notifyTeamRoleMisconfiguration(
     `It won't evaluate anyone until ${plural ? "both are" : "it is"} — set ${plural ? "them" : "it"} with \`${SLASH_COMMAND} config set <key> <value>\`.`,
   ].join("\n");
 
+  await dmEveryAdmin(client, text, "Team Role misconfiguration");
+}
+
+async function dmEveryAdmin(
+  client: WebClient,
+  text: string,
+  what: string
+): Promise<void> {
   for (const userId of await listHawkBotAdmins(client)) {
     const dmChannel = await openDirectMessage(client, userId);
     if (!dmChannel) continue;
     await client.chat.postMessage({ channel: dmChannel, text }).catch((err) =>
-      log.error("could not DM Team Role misconfiguration", {
+      log.error(`could not DM ${what}`, {
         userId,
         error: String(err),
       })
@@ -64,7 +75,10 @@ async function notifyTeamRoleMisconfiguration(
  * Meeting outcomes were all No Response, and posts one top-level message
  * with a Students list and a Mentors list threaded underneath it —
  * separately, so someone in both groups is named in both. Silent when
- * nobody qualifies — no "all clear" message, see CONTEXT.md — but a row is
+ * nobody qualifies — no "all clear" message — but only when every Team Role
+ * was actually evaluated: a role whose user group is deactivated, missing,
+ * unreadable or empty is skipped, every HawkBot Admin is DMed, and the
+ * summary says which list is missing (see `describeTeamRoleGroup`). A row is
  * still recorded either way, so the due-check advances instead of
  * re-evaluating the whole Roster on every scheduler tick for the rest of a
  * silent week. Turned off by leaving `no_response_alert_channel` unset,
@@ -111,12 +125,54 @@ export async function postDueNoResponseAlert(
   const announceChannel = getSetting("announce_channel");
   if (!announceChannel) return;
 
-  const roster = await fetchChannelRoster(client, announceChannel, botUserId);
-
-  const [studentMemberIds, mentorMemberIds] = await Promise.all([
-    resolveUserGroupMemberIds(client, studentGroupId),
-    resolveUserGroupMemberIds(client, mentorGroupId),
+  // A group that is deactivated, gone, unreadable or empty can't say who is a
+  // student or a mentor. Evaluating through it would put nobody on that
+  // role's list, which reads exactly like a week where everyone responded —
+  // so that role is skipped, the admins are told, and the report says so.
+  const [studentGroup, mentorGroup] = await Promise.all([
+    describeTeamRoleGroup(client, {
+      role: "student",
+      settingKey: "student_usergroup",
+      groupId: studentGroupId,
+    }),
+    describeTeamRoleGroup(client, {
+      role: "mentor",
+      settingKey: "mentor_usergroup",
+      groupId: mentorGroupId,
+    }),
   ]);
+  const { evaluated, skipped } = planTeamRoleEvaluation([
+    studentGroup.report,
+    mentorGroup.report,
+  ]);
+  // Sent only once this run's row is recorded, so a failed post — which the
+  // scheduler retries on its next tick — can't turn into a DM every 5 minutes.
+  const warnAdmins = async (): Promise<void> => {
+    if (skipped.length === 0) return;
+    await dmEveryAdmin(
+      client,
+      formatTeamRoleGroupWarning(skipped),
+      "Team Role group problem"
+    );
+    log.warn("no response alert: Team Role group unusable", {
+      skipped: skipped.map((g) => ({
+        settingKey: g.settingKey,
+        groupId: g.groupId,
+        status: g.status,
+      })),
+    });
+  };
+  if (evaluated.length === 0) {
+    // Nothing to evaluate, so nothing to post. The row still advances the
+    // due-check: the warning recurs weekly, not on every 5-minute tick.
+    insertNoResponseAlert({ channel: channelId, messageTs: null });
+    await warnAdmins();
+    return;
+  }
+
+  const roster = await fetchChannelRoster(client, announceChannel, botUserId);
+  const studentMemberIds = studentGroup.memberIds;
+  const mentorMemberIds = mentorGroup.memberIds;
 
   const threshold = resolveNoResponseAlertThreshold(
     getSetting("no_response_alert_threshold")
@@ -129,7 +185,7 @@ export async function postDueNoResponseAlert(
       userId,
       studentGroupMemberIds: studentMemberIds,
       mentorGroupMemberIds: mentorMemberIds,
-    });
+    }).filter((role) => evaluated.includes(role));
     if (roles.length === 0) continue;
 
     const recent: RecentMeetingOutcome[] = getRecentOutcomesForUser(
@@ -166,7 +222,13 @@ export async function postDueNoResponseAlert(
     if (roles.includes("mentor")) mentorFlagged.push(person);
   }
 
-  if (studentFlagged.length === 0 && mentorFlagged.length === 0) {
+  // Silence only means "nobody qualified" when every role was evaluated; with
+  // a skipped role the summary is the only place that says so.
+  if (
+    studentFlagged.length === 0 &&
+    mentorFlagged.length === 0 &&
+    skipped.length === 0
+  ) {
     insertNoResponseAlert({ channel: channelId, messageTs: null });
     log.info("no response alert: nobody flagged this week");
     return;
@@ -174,7 +236,10 @@ export async function postDueNoResponseAlert(
 
   const posted = await client.chat.postMessage({
     channel: channelId,
-    text: formatNoResponseAlertSummary({ threshold }),
+    text: formatNoResponseAlertSummary({
+      threshold,
+      skippedRoles: skipped.map((g) => g.role),
+    }),
   });
   if (!posted.channel || !posted.ts) {
     log.error("no response alert post did not return a channel/ts");
@@ -201,6 +266,7 @@ export async function postDueNoResponseAlert(
     });
   }
   insertNoResponseAlert({ channel: posted.channel, messageTs: posted.ts });
+  await warnAdmins();
   log.info("no response alert posted", {
     channel: posted.channel,
     ts: posted.ts,

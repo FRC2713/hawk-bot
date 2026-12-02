@@ -76,7 +76,7 @@ export async function resolveChannelName(
   }
 }
 
-type SlackUsergroup = NonNullable<
+export type SlackUsergroup = NonNullable<
   Awaited<ReturnType<WebClient["usergroups"]["list"]>>["usergroups"]
 >[number];
 
@@ -93,7 +93,9 @@ type SlackUsergroup = NonNullable<
 let usergroupListCache: { list: SlackUsergroup[]; at: number } | undefined;
 let usergroupListInFlight: Promise<SlackUsergroup[]> | undefined;
 
-function fetchUsergroupList(client: WebClient): Promise<SlackUsergroup[]> {
+export function fetchUsergroupList(
+  client: WebClient
+): Promise<SlackUsergroup[]> {
   if (usergroupListCache && Date.now() - usergroupListCache.at < TTL_MS) {
     return Promise.resolve(usergroupListCache.list);
   }
@@ -122,9 +124,12 @@ export async function resolveUsergroupHandle(
   try {
     const list = await fetchUsergroupList(client);
     const match = list.find((g) => g.id === groupId);
-    return match?.handle
-      ? { status: "ok", name: match.handle }
-      : { status: "not_found" };
+    if (!match?.handle) return { status: "not_found" };
+    // `date_delete` is non-zero once a group is deactivated; the list is
+    // fetched with `include_disabled` precisely so it shows up here.
+    return match.date_delete
+      ? { status: "disabled", name: match.handle }
+      : { status: "ok", name: match.handle };
   } catch (error) {
     const known = describeNameResolutionError(error);
     if (!known) {

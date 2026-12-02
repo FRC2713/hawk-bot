@@ -51,3 +51,13 @@ test("an unrecognized/transient failure shows the bare id, no annotation", () =>
     "C0123456789"
   );
 });
+
+test("a deactivated usergroup keeps its handle and says it is deactivated", () => {
+  assert.equal(
+    formatResolvedValue("S0123456789", "usergroup", {
+      status: "disabled",
+      name: "old-test-group",
+    }),
+    "S0123456789 (@old-test-group) ⚠️ deactivated"
+  );
+});

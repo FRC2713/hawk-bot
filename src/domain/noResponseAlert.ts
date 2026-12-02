@@ -4,6 +4,7 @@
  * Response. Pure data and pure functions — no Slack, no database — same
  * convention as domain/attendance.ts and domain/weeklySummary.ts.
  */
+import { SLASH_COMMAND } from "../brand.js";
 import { DATE_FMT, type WeeklySummaryTiming } from "./weeklySummary.js";
 
 export type RecentMeetingOutcome = {
@@ -74,6 +75,105 @@ export function resolveNoResponseAlertRoles(args: {
   return roles;
 }
 
+/**
+ * Whether a Team Role's user group can be trusted to say who is a student or
+ * a mentor. Anything but `ok` means the role can't be evaluated — which is
+ * not the same as "nobody qualified", and must never read like it. An empty
+ * member set from a deactivated group looks exactly like a week where every
+ * student responded, which is how the Students list went missing unnoticed.
+ */
+export type TeamRoleGroupStatus =
+  "ok" | "disabled" | "not_found" | "unreadable" | "empty";
+
+/** What Slack told us about one user group, reduced to plain data. */
+export type UserGroupFacts = {
+  /**
+   * The group's entry in the workspace's group list (fetched with disabled
+   * groups included). `unknown` means the list itself couldn't be fetched —
+   * that says nothing about the group, so membership decides.
+   */
+  listing:
+    | { kind: "found"; handle: string; deactivated: boolean }
+    | { kind: "not_found" }
+    | { kind: "unknown" };
+  /** The group's members, or undefined if they couldn't be read. */
+  memberIds: ReadonlySet<string> | undefined;
+};
+
+/** Decides whether a group is usable, and if not, why. */
+export function classifyUserGroup(facts: UserGroupFacts): TeamRoleGroupStatus {
+  if (facts.listing.kind === "not_found") return "not_found";
+  if (facts.listing.kind === "found" && facts.listing.deactivated) {
+    return "disabled";
+  }
+  if (facts.memberIds === undefined) return "unreadable";
+  if (facts.memberIds.size === 0) return "empty";
+  return "ok";
+}
+
+export type TeamRoleSettingKey = "student_usergroup" | "mentor_usergroup";
+
+export type TeamRoleGroupReport = {
+  role: TeamRole;
+  settingKey: TeamRoleSettingKey;
+  /** The stored Slack group id. */
+  groupId: string;
+  /** The group's handle, when Slack still knows it. */
+  handle: string | undefined;
+  status: TeamRoleGroupStatus;
+};
+
+/**
+ * Splits the two Team Role groups into the roles the report can evaluate and
+ * the ones it must skip and say so about.
+ */
+export function planTeamRoleEvaluation(
+  groups: readonly TeamRoleGroupReport[]
+): { evaluated: readonly TeamRole[]; skipped: readonly TeamRoleGroupReport[] } {
+  return {
+    evaluated: groups.filter((g) => g.status === "ok").map((g) => g.role),
+    skipped: groups.filter((g) => g.status !== "ok"),
+  };
+}
+
+const STATUS_PROBLEM: Record<Exclude<TeamRoleGroupStatus, "ok">, string> = {
+  disabled: "is deactivated in Slack",
+  not_found: "can't be found in Slack (deleted?)",
+  unreadable: "couldn't be read from Slack",
+  empty: "has no members",
+};
+
+/**
+ * The DM every HawkBot Admin gets when a Team Role group can't be used: one
+ * message naming every problem, each with the setting key, the group, and the
+ * command that fixes it. Admin detail — the channel only learns which list
+ * was skipped (see `formatNoResponseAlertSummary`).
+ */
+export function formatTeamRoleGroupWarning(
+  skipped: readonly TeamRoleGroupReport[]
+): string {
+  const lines = skipped.flatMap((g) =>
+    g.status === "ok"
+      ? []
+      : [
+          `• \`${g.settingKey}\` (${g.handle ? `@${g.handle}` : g.groupId}) ${STATUS_PROBLEM[g.status]}.`,
+        ]
+  );
+  const fixes = skipped.map(
+    (g) => `\`${SLASH_COMMAND} config set ${g.settingKey} <handle>\``
+  );
+  return [
+    "⚠️ The No Response Alert Report couldn't evaluate everyone this week:",
+    ...lines,
+    `Nobody in ${skipped.length > 1 ? "those roles" : "that role"} was checked, so ${skipped.length > 1 ? "their lists were" : "its list was"} skipped — not "all clear". Fix with ${fixes.join(" / ")}.`,
+  ].join("\n");
+}
+
+const ROLE_LABEL: Record<TeamRole, string> = {
+  student: "Students",
+  mentor: "Mentors",
+};
+
 export type FlaggedPerson = {
   displayName: string;
   missedMeetings: readonly { title: string; startsAt: Date }[];
@@ -86,14 +186,15 @@ export type FlaggedPerson = {
  */
 export function formatNoResponseAlertSummary(args: {
   threshold: number;
+  /** Roles whose group couldn't be used — named so a missing list never reads as an all-clear. */
+  skippedRoles?: readonly TeamRole[];
 }): string {
-  return `*Report: Missed ${args.threshold} meetings with no response*`;
+  const headline = `*Report: Missed ${args.threshold} meetings with no response*`;
+  const skipped = args.skippedRoles ?? [];
+  if (skipped.length === 0) return headline;
+  const labels = skipped.map((r) => ROLE_LABEL[r]).join(" and ");
+  return `${headline}\n⚠️ ${labels} ${skipped.length > 1 ? "lists" : "list"} skipped: ${skipped.length > 1 ? "their" : "its"} user ${skipped.length > 1 ? "groups aren't" : "group isn't"} usable. Admins have been notified.`;
 }
-
-const ROLE_LABEL: Record<TeamRole, string> = {
-  student: "Students",
-  mentor: "Mentors",
-};
 
 function meetingLine(m: { title: string; startsAt: Date }): string {
   return `${m.startsAt.toLocaleDateString("en-US", DATE_FMT)} – ${m.title}`;
