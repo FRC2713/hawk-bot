@@ -26,7 +26,7 @@ export function consentPage(args: {
 <p><strong>Returns to:</strong> ${escapeHtml(args.redirectLabel)}</p>
 <p><strong>Access:</strong></p>
 <ul>${args.access.map((label) => `<li>${escapeHtml(label)}</li>`).join("")}</ul>
-<p><strong>Lasts:</strong> 7 days, or until you disconnect it</p>
+<p><strong>Lasts:</strong> 90 days, or until you disconnect it</p>
 </div>
 <p>The app and its AI provider will see what it reads, including the names of
 people coming to meetings. Many of them are students. It can't change anything.
