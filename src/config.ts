@@ -39,6 +39,12 @@ const schema = z.object({
     .optional()
     .transform((v) => v || undefined)
     .pipe(z.string().url().optional()),
+  // Lets members connect MCP clients to /mcp. Identity still comes from the
+  // gateway, so it means nothing without HAWK_SUITE_TRUST_PROXY.
+  MCP_OAUTH_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 const envSchema = schema.superRefine((value, ctx) => {
@@ -51,6 +57,20 @@ const envSchema = schema.superRefine((value, ctx) => {
       path: ["HAWK_SUITE_TRUST_PROXY"],
       message:
         "Trusted proxy mode requires HAWK_SUITE_ISSUER and HAWK_SUITE_TEAM_ID",
+    });
+  }
+  const origin = new URL(value.PUBLIC_URL);
+  if (
+    value.MCP_OAUTH_ENABLED &&
+    (!value.HAWK_SUITE_TRUST_PROXY ||
+      origin.protocol !== "https:" ||
+      origin.href !== `${origin.origin}/`)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["MCP_OAUTH_ENABLED"],
+      message:
+        "MCP sign-in requires HAWK_SUITE_TRUST_PROXY and an HTTPS PUBLIC_URL with no path",
     });
   }
 });

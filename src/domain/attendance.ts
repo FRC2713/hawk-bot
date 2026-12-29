@@ -420,3 +420,27 @@ export function formatAttendanceReportTable(
 
   return ["```", header, ...lines, "```"].join("\n");
 }
+
+export type Outcome = {
+  status: "attending" | "not_attending" | null;
+  hoursCredited: number | null;
+};
+
+/** Totals for one person's finalized Events, shared by reports and MCP. */
+export function summarize(outcomes: readonly Outcome[]) {
+  let attending = 0;
+  let notAttending = 0;
+  let noResponse = 0;
+  let hours = 0;
+  for (const o of outcomes) {
+    if (o.status === "attending") {
+      attending++;
+      hours += o.hoursCredited ?? 0;
+    } else if (o.status === "not_attending") {
+      notAttending++;
+    } else {
+      noResponse++;
+    }
+  }
+  return { attending, notAttending, noResponse, hours };
+}

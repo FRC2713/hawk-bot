@@ -21,7 +21,8 @@
     "TZ",
     "HAWK_SUITE_ISSUER",
     "HAWK_SUITE_TRUST_PROXY",
-    "HAWK_SUITE_TEAM_ID"
+    "HAWK_SUITE_TEAM_ID",
+    "MCP_OAUTH_ENABLED"
   ],
   "migrations": "on-start",
   "rollback": "requires-schema-review"

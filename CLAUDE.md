@@ -68,6 +68,11 @@ src/web/routes.ts       the web surface at bot.<domain>: a landing page, and a
 src/web/suiteSession.ts parses trusted Hawk Suite identity headers; pure,
                         enabled only on the isolated gateway network
 src/web/pages.ts        HTML rendering; pure, tested
+src/web/oauthRoutes.ts  HTTP routes for MCP: /mcp, OAuth, and the consent pages
+src/oauth/              OAuth for MCP clients. Kept close to hawk-shop's copy,
+                        so a security fix in one can be carried to the other
+src/mcp/server.ts       the read-only MCP tools. Who may see what is
+                        domain/meetings.ts; read ADR-0018 before adding one
 ```
 
 ### The command registry is the extension point

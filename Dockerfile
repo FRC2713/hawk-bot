@@ -56,7 +56,7 @@ COPY --chown=hawkbot:nodejs migrations ./migrations
 RUN mkdir -p /data && chown -R hawkbot:nodejs /data
 
 COPY .hawk/app.json ./.hawk/app.json
-COPY scripts/deploy-check.mjs ./scripts/deploy-check.mjs
+COPY scripts/deploy-check.mjs scripts/oauth-revoke.mjs ./scripts/
 
 USER hawkbot
 VOLUME ["/data"]

@@ -1,17 +1,19 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CustomRoute } from "@slack/bolt";
-import { WebClient } from "@slack/web-api";
+import type { WebClient } from "@slack/web-api";
 import { config } from "../config.js";
-import { anyInstallation, listSettings } from "../db/repo.js";
+import { listSettings } from "../db/repo.js";
 import { formatResolvedValue } from "../domain/configDisplay.js";
 import { SETTINGS } from "../domain/settings.js";
 import { log } from "../logger.js";
 import { isHawkBotAdmin } from "../slack/authz.js";
+import { installedWorkspace } from "../slack/installedWorkspace.js";
 import { resolveName } from "../slack/nameResolution.js";
 import {
   applySettingInput,
   applySettingUnset,
 } from "../slack/settingsWrite.js";
+import { oauthRoutes } from "./oauthRoutes.js";
 import {
   configPage,
   errorPage,
@@ -55,17 +57,6 @@ function redirect(res: ServerResponse, location: string): void {
   res.end();
 }
 
-/** The installed workspace's bot client — the same pattern as scheduler.ts. */
-function installedWorkspace():
-  { client: WebClient; teamId: string } | undefined {
-  const installation = anyInstallation();
-  if (!installation) return undefined;
-  const payload = installation.payload as { bot?: { token?: string } };
-  const token = payload.bot?.token;
-  if (!token) return undefined;
-  return { client: new WebClient(token), teamId: installation.teamId };
-}
-
 /** Whether hawk-bot runs behind hawk_suite's sign-in gateway. */
 function suiteGateway(): { issuer: string; teamId: string } | undefined {
   const cfg = config();
@@ -89,6 +80,15 @@ function suiteCaller(
         teamId: identity.teamId,
         name: identity.name ?? identity.userId,
       }
+    : undefined;
+}
+
+/** A gateway member of the workspace Hawk Bot is installed in, for MCP sign-in. */
+function memberSubject(req: IncomingMessage): string | undefined {
+  const gateway = suiteGateway();
+  const caller = gateway && suiteCaller(req, gateway);
+  return caller && caller.teamId === installedWorkspace()?.teamId
+    ? `slack:${caller.teamId}:${caller.userId}`
     : undefined;
 }
 
@@ -333,5 +333,6 @@ export function webRoutes(): CustomRoute[] {
       method: ["POST"],
       handler: guarded(handleConfigUnset),
     },
+    ...oauthRoutes({ guarded, subject: memberSubject, isSameOrigin, readForm }),
   ];
 }
