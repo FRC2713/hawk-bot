@@ -7,35 +7,13 @@ import {
   formatDateRange,
   formatSeasonAttendanceTable,
   isoDate,
+  summarize,
   toAttendanceCsv,
   type AttendanceCsvRow,
 } from "../domain/attendance.js";
 import { log } from "../logger.js";
 import { openDirectMessage } from "../slack/dm.js";
 import type { Command } from "./types.js";
-
-type Outcome = {
-  status: "attending" | "not_attending" | null;
-  hoursCredited: number | null;
-};
-
-function summarize(outcomes: readonly Outcome[]) {
-  let attending = 0;
-  let notAttending = 0;
-  let noResponse = 0;
-  let hours = 0;
-  for (const o of outcomes) {
-    if (o.status === "attending") {
-      attending++;
-      hours += o.hoursCredited ?? 0;
-    } else if (o.status === "not_attending") {
-      notAttending++;
-    } else {
-      noResponse++;
-    }
-  }
-  return { attending, notAttending, noResponse, hours };
-}
 
 /** An explicit `YYYY-MM-DD YYYY-MM-DD` override; falls back to the Season. */
 function parseRange(

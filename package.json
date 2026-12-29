@@ -12,9 +12,11 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "oauth:revoke": "node --env-file-if-exists=.env scripts/oauth-revoke.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@slack/bolt": "^4.2.1",
     "@slack/web-api": "^7.8.0",
     "better-sqlite3": "^13.0.3",

@@ -30,6 +30,9 @@ adding the next capability — practice reminders, build-season checklists, an
 announcement relay, robot-code CI notifications — is one file in
 `src/commands/` and one line in `src/commands/registry.ts`.
 
+Members can also connect an AI assistant to read the meeting schedule and who's
+coming. See [docs/mcp.md](docs/mcp.md).
+
 ## Authorization
 
 There is no roster and no admin list. `adminOnly` commands ask Slack whether

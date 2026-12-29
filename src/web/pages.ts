@@ -17,7 +17,7 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function layout(title: string, body: string): string {
+export function layout(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -66,7 +66,7 @@ ${body}
 </html>`;
 }
 
-function header(heading: string): string {
+export function header(heading: string): string {
   return `${ICON_SVG}
 <h1>${escapeHtml(heading)}</h1>
 <p class="kicker">${escapeHtml(APP_NAME)}</p>`;
