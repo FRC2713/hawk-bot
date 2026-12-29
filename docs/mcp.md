@@ -8,7 +8,7 @@ assistant can read the meeting schedule and who's coming.
 1. Add `https://bot.<domain>/mcp` to the MCP client.
 2. Sign in with Slack through Hawk Suite, then approve the client.
 
-A connection lasts 7 days. See and end yours at `/oauth/connections`. An operator
+A connection lasts 90 days. See and end yours at `/oauth/connections`. An operator
 can end everyone's with `npm run oauth:revoke -- --all`, or one person's with
 `-- --subject slack:<team>:<user>`, in the container. Do that when someone leaves
 the workspace, because Slack membership is checked only at sign-in.
